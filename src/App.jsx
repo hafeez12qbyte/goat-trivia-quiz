@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CATEGORIES, QUESTION_TIME, BLITZ_TIME, POINTS_PER_CORRECT } from './data/questions.js'
+import {
+  CATEGORIES,
+  QUESTION_TIME,
+  BLITZ_TIME,
+  POINTS_PER_CORRECT,
+  GAME_LENGTH,
+} from './data/questions.js'
 import {
   loadStore,
   recordGame,
@@ -9,6 +15,34 @@ import {
 } from './lib/storage.js'
 
 const YOUTUBE_URL = 'https://www.youtube.com/@GOATTrivia-e6d'
+
+// GOAT rank ladder — derived from totalPoints, never stored.
+export const RANKS = [
+  { name: 'Rookie', icon: '🌱', min: 0 },
+  { name: 'Pro', icon: '⚽', min: 200 },
+  { name: 'Star', icon: '⭐', min: 500 },
+  { name: 'Legend', icon: '👑', min: 1000 },
+  { name: 'GOAT', icon: '🐐', min: 2000 },
+]
+export function rankFor(points) {
+  let idx = 0
+  for (let i = 0; i < RANKS.length; i++) if (points >= RANKS[i].min) idx = i
+  const current = RANKS[idx]
+  const next = RANKS[idx + 1] || null
+  const progress = next
+    ? Math.min(100, Math.round(((points - current.min) / (next.min - current.min)) * 100))
+    : 100
+  return { current, next, progress, toGo: next ? next.min - points : 0, idx }
+}
+
+function sample(pool, n) {
+  const idx = pool.map((_, i) => i)
+  for (let i = idx.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[idx[i], idx[j]] = [idx[j], idx[i]]
+  }
+  return idx.slice(0, n).map((i) => pool[i])
+}
 
 export default function App() {
   const [store, setStore] = useState(loadStore)
@@ -38,13 +72,12 @@ export default function App() {
   return (
     <div className="app">
       <div className="pitch-lines" aria-hidden="true" />
-      {screen === 'home' && (
-        <Home store={store} onPlay={startGame} />
-      )}
+      {screen === 'home' && <Home store={store} onPlay={startGame} />}
       {screen === 'quiz' && activeCat && (
         <Quiz
           key={`${activeCat.id}-${Date.now()}`}
           category={activeCat}
+          dailyStreak={store.daily.streak}
           onFinish={finishGame}
           onQuit={() => setScreen('home')}
         />
@@ -67,8 +100,48 @@ export default function App() {
   )
 }
 
+function RankCard({ points }) {
+  const r = rankFor(points)
+  return (
+    <div className="rank-card">
+      <div className="rank-main">
+        <span className="rank-icon">{r.current.icon}</span>
+        <div className="rank-text">
+          <span className="rank-name">{r.current.name}</span>
+          <span className="rank-sub">
+            {r.next
+              ? `${r.toGo} pts to ${r.next.name} ${r.next.icon}`
+              : 'Top rank — you are the GOAT 🐐'}
+          </span>
+        </div>
+        <span className="rank-pts">{points} pts</span>
+      </div>
+      <div className="rank-track">
+        <div className="rank-fill" style={{ width: `${r.progress}%` }} />
+      </div>
+      <div className="rank-ladder">
+        {RANKS.map((rank, i) => (
+          <span key={rank.name} className={`rank-step ${i <= r.idx ? 'rank-step-on' : ''}`}>
+            {rank.icon} {rank.name}
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function Home({ store, onPlay }) {
   const dailyDoneToday = store.daily.lastCompleted === todayStr()
+  const featured = CATEGORIES.filter((c) => c.mode !== 'normal')
+  const pools = CATEGORIES.filter((c) => c.mode === 'normal')
+  const totalQuestions = pools.reduce((a, c) => a + c.questions.length, 0)
+
+  const bestLine = (cat) => {
+    const best = store.best[cat.id]
+    if (best == null) return null
+    return `Best: ${best}/${cat.mode === 'daily' ? 5 : GAME_LENGTH}`
+  }
+
   return (
     <main className="home">
       <header className="hero">
@@ -77,52 +150,78 @@ function Home({ store, onPlay }) {
           Are you the <span className="gold">GOAT</span> of football trivia?
         </h1>
         <p className="hero-sub">
-          Five ways to play. Fifty questions. One crown. Pick your mode and prove it.
+          {totalQuestions.toLocaleString()} questions. Eight arenas, a daily
+          challenge and a 60-second blitz. One crown.
         </p>
-        <div className="stat-strip">
-          <div className="stat">
-            <span className="stat-num">{store.totalPoints}</span>
-            <span className="stat-label">GOAT Points</span>
-          </div>
-          <div className="stat">
-            <span className="stat-num">🔥 {store.daily.streak}</span>
-            <span className="stat-label">Day Streak</span>
-          </div>
-          <div className="stat">
-            <span className="stat-num">
-              {Object.values(store.best).reduce((a, b) => a + b, 0)}
-            </span>
-            <span className="stat-label">Best Scores Total</span>
-          </div>
-        </div>
       </header>
+
+      <RankCard points={store.totalPoints} />
+
+      <div className="stat-strip">
+        <div className="stat">
+          <span className="stat-num">{store.totalPoints}</span>
+          <span className="stat-label">GOAT Points</span>
+        </div>
+        <div className="stat">
+          <span className="stat-num">🔥 {store.daily.streak}</span>
+          <span className="stat-label">Day Streak</span>
+        </div>
+        <div className="stat">
+          <span className="stat-num">{totalQuestions.toLocaleString()}</span>
+          <span className="stat-label">Questions</span>
+        </div>
+      </div>
 
       <InstallButton />
 
-      <section className="cards">
-        {CATEGORIES.map((cat) => {
-          const best = store.best[cat.id]
-          const isDaily = cat.mode === 'daily'
-          return (
-            <button key={cat.id} className="card" onClick={() => onPlay(cat)}>
-              <span className="card-icon">{cat.icon}</span>
-              <span className="card-body">
-                <span className="card-name">{cat.name}</span>
-                <span className="card-tag">{cat.tagline}</span>
-                <span className="card-meta">
-                  {cat.mode === 'blitz'
-                    ? '10 questions · 60 seconds total'
-                    : isDaily
-                      ? '5 questions · new every day'
-                      : `${cat.questions.length} questions · ${QUESTION_TIME}s each`}
-                  {best != null && ` · Best: ${best}/${isDaily ? 5 : cat.questions.length}`}
-                  {isDaily && dailyDoneToday && ' · ✅ Done today'}
-                </span>
+      <section className="featured">
+        {featured.map((cat) => (
+          <button
+            key={cat.id}
+            className="feature-card"
+            style={{ '--accent': cat.accent }}
+            onClick={() => onPlay(cat)}
+          >
+            <span className="card-icon">{cat.icon}</span>
+            <span className="card-body">
+              <span className="card-name">{cat.name}</span>
+              <span className="card-tag">{cat.tagline}</span>
+              <span className="card-meta">
+                {cat.mode === 'blitz'
+                  ? `${GAME_LENGTH} questions from the full bank · 60 seconds`
+                  : '5 questions · new every day'}
+                {bestLine(cat) && ` · ${bestLine(cat)}`}
+                {cat.mode === 'daily' && dailyDoneToday && ' · ✅ Done today'}
               </span>
-              <span className="card-arrow">→</span>
-            </button>
-          )
-        })}
+            </span>
+            <span className="card-arrow">→</span>
+          </button>
+        ))}
+      </section>
+
+      <h2 className="section-title">Choose your arena</h2>
+      <section className="tile-grid">
+        {pools.map((cat) => (
+          <button
+            key={cat.id}
+            className="tile"
+            style={{ '--accent': cat.accent }}
+            onClick={() => onPlay(cat)}
+          >
+            <span className="tile-icon">{cat.icon}</span>
+            <span className="tile-name">{cat.name}</span>
+            <span className="tile-tag">{cat.tagline}</span>
+            <span className="tile-meta">
+              {cat.questions.length} questions · play {GAME_LENGTH}
+              {bestLine(cat) && (
+                <>
+                  <br />
+                  {bestLine(cat)}
+                </>
+              )}
+            </span>
+          </button>
+        ))}
       </section>
     </main>
   )
@@ -143,7 +242,6 @@ function detectPlatform() {
   try {
     const ua = window.navigator.userAgent || ''
     if (/iphone|ipad|ipod/i.test(ua)) return 'ios'
-    // iPadOS 13+ reports as Macintosh but has touch points
     if (/macintosh/i.test(ua) && window.navigator.maxTouchPoints > 1) return 'ios'
     return 'android'
   } catch {
@@ -216,19 +314,42 @@ function InstallButton() {
   )
 }
 
-function Quiz({ category, onFinish, onQuit }) {
+function TimerRing({ timeLeft, total }) {
+  const R = 15.5
+  const C = 2 * Math.PI * R
+  const frac = Math.max(0, timeLeft / total)
+  return (
+    <div className={`timer-ring ${timeLeft <= 5 ? 'timer-ring-low' : ''}`} aria-label={`${timeLeft} seconds left`}>
+      <svg viewBox="0 0 36 36" className="timer-ring-svg">
+        <circle className="timer-ring-bg" cx="18" cy="18" r={R} />
+        <circle
+          className="timer-ring-fg"
+          cx="18"
+          cy="18"
+          r={R}
+          strokeDasharray={C}
+          strokeDashoffset={C * (1 - frac)}
+        />
+      </svg>
+      <span className="timer-ring-num">{timeLeft}</span>
+    </div>
+  )
+}
+
+function Quiz({ category, dailyStreak, onFinish, onQuit }) {
   const questions = useMemo(() => {
     if (category.mode === 'daily') return dailyQuestions(category.questions, 5)
-    return category.questions
+    return sample(category.questions, GAME_LENGTH)
   }, [category])
 
   const isBlitz = category.mode === 'blitz'
+  const isDaily = category.mode === 'daily'
   const [index, setIndex] = useState(0)
-  const [selected, setSelected] = useState(null) // option index, or -1 on timeout (normal modes)
+  const [selected, setSelected] = useState(null)
   const [score, setScore] = useState(0)
   const [review, setReview] = useState([])
   const [timeLeft, setTimeLeft] = useState(isBlitz ? BLITZ_TIME : QUESTION_TIME)
-  const [flash, setFlash] = useState(null) // blitz quick feedback: 'right' | 'wrong'
+  const [flash, setFlash] = useState(null)
   const finishedRef = useRef(false)
   const stateRef = useRef({ score: 0, review: [] })
   stateRef.current = { score, review }
@@ -251,7 +372,6 @@ function Quiz({ category, onFinish, onQuit }) {
     [category, onFinish, questions.length]
   )
 
-  // Blitz: answer immediately advances (explanations are shown on the results review).
   const answerBlitz = (optIdx) => {
     if (finishedRef.current) return
     const correct = optIdx === question.answer
@@ -268,7 +388,6 @@ function Quiz({ category, onFinish, onQuit }) {
     }, 350)
   }
 
-  // Normal / Daily: answer locks in, explanation shows, then Next.
   const answerNormal = (optIdx) => {
     if (answered || finishedRef.current) return
     const correct = optIdx === question.answer
@@ -287,16 +406,13 @@ function Quiz({ category, onFinish, onQuit }) {
     }
   }
 
-  // Timer.
   useEffect(() => {
     if (finishedRef.current) return
-    if (!isBlitz && answered) return // clock stops once answered
+    if (!isBlitz && answered) return
     if (timeLeft <= 0) {
       if (isBlitz) {
-        // Time's up: unanswered questions count as not scored; finish now.
         finish(stateRef.current.score, stateRef.current.review)
       } else {
-        // Per-question timeout counts as a wrong answer; explanation shows.
         answerNormal(-1)
       }
       return
@@ -316,50 +432,56 @@ function Quiz({ category, onFinish, onQuit }) {
         <button className="quit" onClick={onQuit} aria-label="Quit quiz">✕</button>
         <div className="quiz-cat">
           {category.icon} {category.name}
+          {isDaily && <span className="streak-flame"> 🔥 {dailyStreak}</span>}
         </div>
-        <div className={`timer ${timeLeft <= 5 ? 'timer-low' : ''}`}>
-          ⏱ {timeLeft}s
-        </div>
+        {isBlitz ? (
+          <div className={`timer ${timeLeft <= 5 ? 'timer-low' : ''}`}>⏱ {timeLeft}s</div>
+        ) : (
+          <TimerRing timeLeft={timeLeft} total={QUESTION_TIME} />
+        )}
       </div>
 
       <div className="progress-track">
         <div className="progress-fill" style={{ width: `${progress}%` }} />
       </div>
-      <div className="timer-track">
-        <div
-          className={`timer-fill ${timeLeft <= 5 ? 'timer-fill-low' : ''}`}
-          style={{ width: `${timerPct}%` }}
-        />
-      </div>
+      {isBlitz && (
+        <div className="timer-track">
+          <div
+            className={`timer-fill ${timeLeft <= 5 ? 'timer-fill-low' : ''}`}
+            style={{ width: `${timerPct}%` }}
+          />
+        </div>
+      )}
 
       <div className="q-meta">
         Question {index + 1} of {questions.length} · Score {score}
       </div>
 
-      <h2 className="q-text">{question.q}</h2>
-
-      <div className="options">
-        {question.options.map((opt, i) => {
-          let cls = 'option'
-          if (isBlitz) {
-            if (flash && i === question.answer) cls += ' opt-correct'
-          } else if (answered) {
-            if (i === question.answer) cls += ' opt-correct'
-            else if (i === selected) cls += ' opt-wrong'
-            else cls += ' opt-dim'
-          }
-          return (
-            <button
-              key={i}
-              className={cls}
-              disabled={!isBlitz && answered}
-              onClick={() => (isBlitz ? answerBlitz(i) : answerNormal(i))}
-            >
-              <span className="opt-letter">{'ABCD'[i]}</span>
-              {opt}
-            </button>
-          )
-        })}
+      <div key={index} className="q-slide">
+        <h2 className="q-text">{question.q}</h2>
+        <div className="options">
+          {question.options.map((opt, i) => {
+            let cls = 'option'
+            if (isBlitz) {
+              if (flash && i === question.answer) cls += ' opt-correct'
+            } else if (answered) {
+              if (i === question.answer) cls += ' opt-correct pop'
+              else if (i === selected) cls += ' opt-wrong shake'
+              else cls += ' opt-dim'
+            }
+            return (
+              <button
+                key={i}
+                className={cls}
+                disabled={!isBlitz && answered}
+                onClick={() => (isBlitz ? answerBlitz(i) : answerNormal(i))}
+              >
+                <span className="opt-letter">{'ABCD'[i]}</span>
+                {opt}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       {flash && (
@@ -387,6 +509,37 @@ function Quiz({ category, onFinish, onQuit }) {
   )
 }
 
+function Confetti() {
+  const pieces = useMemo(
+    () =>
+      Array.from({ length: 28 }, (_, i) => ({
+        left: `${(i * 37) % 100}%`,
+        delay: `${((i * 13) % 14) / 10}s`,
+        duration: `${2.4 + ((i * 7) % 10) / 8}s`,
+        color: ['#fbbf24', '#22c55e', '#38bdf8', '#f472b6', '#f8fafc'][i % 5],
+        round: i % 3 === 0,
+      })),
+    []
+  )
+  return (
+    <div className="confetti" aria-hidden="true">
+      {pieces.map((p, i) => (
+        <span
+          key={i}
+          className="confetti-piece"
+          style={{
+            left: p.left,
+            animationDelay: p.delay,
+            animationDuration: p.duration,
+            background: p.color,
+            borderRadius: p.round ? '50%' : '2px',
+          }}
+        />
+      ))}
+    </div>
+  )
+}
+
 function Result({ result, store, onReplay, onHome }) {
   const { category, score, total, pointsEarned, review, streakInfo } = result
   const pct = total ? Math.round((score / total) * 100) : 0
@@ -400,9 +553,11 @@ function Result({ result, store, onReplay, onHome }) {
           : pct >= 30
             ? '📚 Room to grow. Watch a few GOAT Trivia videos and retry!'
             : '⚽ Tough day at the office. The GOAT path starts with one retry!'
+  const r = rankFor(store.totalPoints)
 
   return (
     <main className="result">
+      {pct >= 80 && <Confetti />}
       <div className="hero-badge">{category.icon} {category.name}</div>
       <h1 className="result-score">
         {score}<span className="result-total">/{total}</span>
@@ -428,6 +583,22 @@ function Result({ result, store, onReplay, onHome }) {
         )}
       </div>
 
+      <div className="rank-card result-rank">
+        <div className="rank-main">
+          <span className="rank-icon">{r.current.icon}</span>
+          <div className="rank-text">
+            <span className="rank-name">{r.current.name}</span>
+            <span className="rank-sub">
+              {r.next ? `${r.toGo} pts to ${r.next.name} ${r.next.icon}` : 'Top rank reached 🐐'}
+            </span>
+          </div>
+          <span className="rank-pts">{r.progress}%</span>
+        </div>
+        <div className="rank-track">
+          <div className="rank-fill" style={{ width: `${r.progress}%` }} />
+        </div>
+      </div>
+
       <div className="result-actions">
         <button className="btn-primary" onClick={onReplay}>↻ Play Again</button>
         <button className="btn-ghost" onClick={onHome}>⌂ Home</button>
@@ -435,19 +606,19 @@ function Result({ result, store, onReplay, onHome }) {
 
       <section className="review">
         <h3>Review &amp; explanations</h3>
-        {review.map((r, i) => (
-          <div key={i} className={`review-item ${r.correct ? 'rev-right' : 'rev-wrong'}`}>
+        {review.map((r2, i) => (
+          <div key={i} className={`review-item ${r2.correct ? 'rev-right' : 'rev-wrong'}`}>
             <div className="review-q">
-              {r.correct ? '✅' : '❌'} {r.q.q}
+              {r2.correct ? '✅' : '❌'} {r2.q.q}
             </div>
             <div className="review-a">
-              Correct answer: <strong>{r.q.options[r.q.answer]}</strong>
-              {r.picked >= 0 && !r.correct && (
-                <> · You picked: {r.q.options[r.picked]}</>
+              Correct answer: <strong>{r2.q.options[r2.q.answer]}</strong>
+              {r2.picked >= 0 && !r2.correct && (
+                <> · You picked: {r2.q.options[r2.picked]}</>
               )}
-              {r.picked === -1 && <> · You ran out of time</>}
+              {r2.picked === -1 && <> · You ran out of time</>}
             </div>
-            <p className="review-why">{r.q.why}</p>
+            <p className="review-why">{r2.q.why}</p>
           </div>
         ))}
         {category.mode === 'blitz' && review.length < total && (
