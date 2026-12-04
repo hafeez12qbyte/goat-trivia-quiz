@@ -97,6 +97,8 @@ function Home({ store, onPlay }) {
         </div>
       </header>
 
+      <InstallButton />
+
       <section className="cards">
         {CATEGORIES.map((cat) => {
           const best = store.best[cat.id]
@@ -123,6 +125,94 @@ function Home({ store, onPlay }) {
         })}
       </section>
     </main>
+  )
+}
+
+function isStandalone() {
+  try {
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true
+    )
+  } catch {
+    return false
+  }
+}
+
+function detectPlatform() {
+  try {
+    const ua = window.navigator.userAgent || ''
+    if (/iphone|ipad|ipod/i.test(ua)) return 'ios'
+    // iPadOS 13+ reports as Macintosh but has touch points
+    if (/macintosh/i.test(ua) && window.navigator.maxTouchPoints > 1) return 'ios'
+    return 'android'
+  } catch {
+    return 'android'
+  }
+}
+
+function InstallButton() {
+  const [deferredPrompt, setDeferredPrompt] = useState(null)
+  const [installed, setInstalled] = useState(isStandalone)
+  const [showHelp, setShowHelp] = useState(false)
+  const platform = useMemo(detectPlatform, [])
+
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault()
+      setDeferredPrompt(e)
+    }
+    const onInstalled = () => {
+      setInstalled(true)
+      setDeferredPrompt(null)
+    }
+    window.addEventListener('beforeinstallprompt', onBeforeInstall)
+    window.addEventListener('appinstalled', onInstalled)
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall)
+      window.removeEventListener('appinstalled', onInstalled)
+    }
+  }, [])
+
+  if (installed) return null
+
+  const handleClick = async () => {
+    if (deferredPrompt) {
+      try {
+        deferredPrompt.prompt()
+        const choice = await deferredPrompt.userChoice
+        if (choice && choice.outcome === 'accepted') setDeferredPrompt(null)
+      } catch {
+        setShowHelp(true)
+      }
+    } else {
+      setShowHelp((v) => !v)
+    }
+  }
+
+  return (
+    <div className="install-wrap">
+      <button className="install-btn" onClick={handleClick}>
+        📲 Install App
+        <span className="install-btn-sub">Play offline — free, no sign-up</span>
+      </button>
+      {showHelp && !deferredPrompt && (
+        <div className="install-help" role="note">
+          {platform === 'ios' ? (
+            <p>
+              On iPhone/iPad: tap the <strong>Share</strong> button in Safari,
+              then <strong>“Add to Home Screen”</strong>.
+            </p>
+          ) : (
+            <p>
+              On Android: tap the <strong>⋮ menu</strong> in Chrome, then{' '}
+              <strong>“Install app”</strong> or{' '}
+              <strong>“Add to Home screen”</strong>.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 
