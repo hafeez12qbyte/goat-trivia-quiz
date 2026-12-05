@@ -1,5 +1,5 @@
 /* GOAT Trivia Quiz — simple offline cache (app is fully bundled, data included) */
-const CACHE = 'goat-quiz-v3'
+const CACHE = 'goat-quiz-v4'
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

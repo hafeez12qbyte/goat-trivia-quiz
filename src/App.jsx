@@ -119,10 +119,17 @@ function RankCard({ points }) {
       <div className="rank-track">
         <div className="rank-fill" style={{ width: `${r.progress}%` }} />
       </div>
-      <div className="rank-ladder">
+      <div
+        className="rank-ladder"
+        style={{ '--ladder-fill': `${(r.idx / (RANKS.length - 1)) * 100}%` }}
+      >
         {RANKS.map((rank, i) => (
-          <span key={rank.name} className={`rank-step ${i <= r.idx ? 'rank-step-on' : ''}`}>
-            {rank.icon} {rank.name}
+          <span
+            key={rank.name}
+            className={`rank-step ${i < r.idx ? 'rank-step-done' : ''} ${i === r.idx ? 'rank-step-on' : ''}`}
+          >
+            <span className="rank-dot">{rank.icon}</span>
+            <span className="rank-step-name">{rank.name}</span>
           </span>
         ))}
       </div>
@@ -145,6 +152,9 @@ function Home({ store, onPlay }) {
   return (
     <main className="home">
       <header className="hero">
+        <div className="hero-emblem" aria-hidden="true">
+          <span className="hero-emblem-emoji">🐐</span>
+        </div>
         <div className="hero-badge">⚽ GOAT TRIVIA</div>
         <h1>
           Are you the <span className="gold">GOAT</span> of football trivia?
@@ -178,7 +188,7 @@ function Home({ store, onPlay }) {
         {featured.map((cat) => (
           <button
             key={cat.id}
-            className="feature-card"
+            className={`feature-card feature-${cat.mode}`}
             style={{ '--accent': cat.accent }}
             onClick={() => onPlay(cat)}
           >
@@ -427,7 +437,7 @@ function Quiz({ category, dailyStreak, onFinish, onQuit }) {
   const timerPct = Math.max(0, (timeLeft / timerTotal) * 100)
 
   return (
-    <main className="quiz">
+    <main className="quiz" style={{ '--accent': category.accent }}>
       <div className="quiz-top">
         <button className="quit" onClick={onQuit} aria-label="Quit quiz">✕</button>
         <div className="quiz-cat">
@@ -559,9 +569,11 @@ function Result({ result, store, onReplay, onHome }) {
     <main className="result">
       {pct >= 80 && <Confetti />}
       <div className="hero-badge">{category.icon} {category.name}</div>
-      <h1 className="result-score">
-        {score}<span className="result-total">/{total}</span>
-      </h1>
+      <div className="score-medal">
+        <h1 className="result-score">
+          {score}<span className="result-total">/{total}</span>
+        </h1>
+      </div>
       <p className="result-verdict">{verdict}</p>
 
       <div className="stat-strip">
