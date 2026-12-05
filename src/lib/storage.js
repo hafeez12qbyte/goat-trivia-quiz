@@ -1,7 +1,21 @@
 // All persistent state lives in localStorage under one key.
-// Shape: { totalPoints, best: { [categoryId]: number },
-//          daily: { lastCompleted: 'YYYY-MM-DD' | null, streak: number } }
+// Data shape: { totalPoints, best: { [categoryId]: number },
+//               daily: { lastCompleted: 'YYYY-MM-DD' | null, streak: number } }
+//
+// TAMPER-EVIDENCE (honest limits): the value is stored wrapped as
+// { data, sig }, where sig is a cyrb53 hash of the serialized data plus a
+// static app salt. This is tamper-EVIDENT, not tamper-proof: there is no
+// server and no secret — the salt ships in the public bundle, so a determined
+// user with devtools can recompute a valid sig. What it does catch is casual
+// edits (typing a bigger number into the raw JSON in devtools) and accidental
+// corruption: if a wrapped store's sig does not match, the store is treated
+// as tampered and reset to defaults instead of trusting the edited numbers.
+//
+// BACKWARD COMPATIBILITY: v1/v2 stored the RAW data shape with no wrapper.
+// loadStore accepts that raw shape as-is (existing users keep their points
+// and streak) and the next saveStore call re-saves it in the wrapped form.
 const KEY = 'goat-trivia-quiz-v1'
+const SALT = 'goat-trivia-quiz::integrity::v1'
 
 const DEFAULTS = {
   totalPoints: 0,
@@ -9,19 +23,60 @@ const DEFAULTS = {
   daily: { lastCompleted: null, streak: 0 },
 }
 
+/** cyrb53 — a fast, strong 53-bit non-cryptographic hash (public domain algorithm). */
+function cyrb53(str, seed = 0) {
+  let h1 = 0xdeadbeef ^ seed
+  let h2 = 0x41c6ce57 ^ seed
+  for (let i = 0, ch; i < str.length; i++) {
+    ch = str.charCodeAt(i)
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0')
+}
+
+function sign(data) {
+  return cyrb53(`${SALT}|${JSON.stringify(data)}`)
+}
+
+/** Coerce any parsed value into the canonical store shape (fixed key order,
+ *  so the serialized form — and therefore the sig — is deterministic). */
+function normalize(parsed) {
+  if (!parsed || typeof parsed !== 'object') return { ...DEFAULTS }
+  return {
+    totalPoints: typeof parsed.totalPoints === 'number' ? parsed.totalPoints : 0,
+    best: parsed.best && typeof parsed.best === 'object' ? parsed.best : {},
+    daily: {
+      lastCompleted: parsed.daily?.lastCompleted ?? null,
+      streak: typeof parsed.daily?.streak === 'number' ? parsed.daily.streak : 0,
+    },
+  }
+}
+
+function isWrapped(parsed) {
+  return (
+    parsed != null &&
+    typeof parsed === 'object' &&
+    'data' in parsed &&
+    typeof parsed.sig === 'string'
+  )
+}
+
 export function loadStore() {
   try {
     const raw = localStorage.getItem(KEY)
     if (!raw) return { ...DEFAULTS }
     const parsed = JSON.parse(raw)
-    return {
-      totalPoints: typeof parsed.totalPoints === 'number' ? parsed.totalPoints : 0,
-      best: parsed.best && typeof parsed.best === 'object' ? parsed.best : {},
-      daily: {
-        lastCompleted: parsed.daily?.lastCompleted ?? null,
-        streak: typeof parsed.daily?.streak === 'number' ? parsed.daily.streak : 0,
-      },
+    if (isWrapped(parsed)) {
+      const data = normalize(parsed.data)
+      // Tampered or corrupted wrapped store: do not trust it, do not crash.
+      if (sign(data) !== parsed.sig) return { ...DEFAULTS }
+      return data
     }
+    // Legacy raw shape (v1/v2, pre-integrity): accept intact.
+    return normalize(parsed)
   } catch {
     return { ...DEFAULTS }
   }
@@ -29,7 +84,8 @@ export function loadStore() {
 
 export function saveStore(store) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(store))
+    const data = normalize(store)
+    localStorage.setItem(KEY, JSON.stringify({ data, sig: sign(data) }))
   } catch {
     /* storage unavailable (private mode) — game still works in-memory */
   }

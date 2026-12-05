@@ -91,7 +91,7 @@ export default function App() {
         />
       )}
       <footer className="footer">
-        <a href={YOUTUBE_URL} target="_blank" rel="noreferrer">
+        <a href={YOUTUBE_URL} target="_blank" rel="noopener noreferrer">
           ▶ Watch GOAT Trivia on YouTube
         </a>
         <span className="footer-note">New football stories &amp; quizzes every week</span>
